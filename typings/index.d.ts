@@ -196,6 +196,9 @@ import {
 } from './rawDataTypes';
 import { Socket } from 'node:dgram';
 
+export type * from './backup';
+export type * from './quest';
+
 //#region Classes
 
 // RPC by aiko-chan-ai
@@ -227,6 +230,7 @@ export class RichPresence extends Activity {
   public setJoinSecret(join?: string): this;
   public setPlatform(platform?: ActivityPlatform | string): this;
   public static getExternal(client: Client, applicationId: Snowflake, ...images: string[]): Promise<ExternalAssets[]>;
+  public static resolveImage(client: Client, applicationId: Snowflake, urlOrAsset?: string | null): Promise<string | null>;
 }
 
 export class DiscordAuthWebsocket extends EventEmitter {
@@ -990,11 +994,15 @@ export type OAuth2AuthorizeOptions = {
   webhook_channel_id?: Snowflake;
 } & Record<string, unknown>;
 
+export interface ClientPresenceSetOptions {
+  keepCustomStatus?: boolean;
+}
+
 export class ClientPresence extends Presence {
   private constructor(client: Client, data: RawPresenceData);
-  private _parse(data: PresenceData): RawPresenceData;
+  private _parse(data: PresenceData, options?: ClientPresenceSetOptions): RawPresenceData;
 
-  public set(presence: PresenceData): ClientPresence;
+  public set(presence: PresenceData, options?: ClientPresenceSetOptions): ClientPresence;
 }
 
 export interface FetchUserProfileOptions {
@@ -2840,21 +2848,6 @@ export class DeveloperManager extends BaseManager {
   public disableIntents(applicationId: Snowflake): Promise<Application>;
 }
 
-export interface QuestHeartbeatOptions {
-  applicationId?: string;
-  streamKey?: string;
-  terminal?: boolean;
-}
-
-export interface QuestVideoProgressOptions {
-  isAndroid?: boolean;
-}
-
-export interface QuestAutoCompleteOptions {
-  redeem?: boolean;
-  fetchExcludedQuests?: boolean;
-}
-
 export class QuestManager extends BaseManager {
   constructor(client: Client);
   public cache: Collection<string, Quest>;
@@ -3321,6 +3314,7 @@ export class RichPresenceAssets {
   public largeImageURL(options?: StaticImageURLOptions): string | null;
   public smallImageURL(options?: StaticImageURLOptions): string | null;
   public static parseImage(image: string): string | null;
+  public static isNestedExternalProxy(image: string): boolean;
   public toJSON(): unknown;
   public setLargeImage(image?: string): this;
   public setLargeText(text?: string): this;
@@ -4073,57 +4067,6 @@ export interface WidgetsResponse {
   widgets: WidgetData[];
 }
 
-export interface QuestEnrollOptions {
-  location?: number;
-  isTargeted?: boolean;
-  isAndroid?: boolean;
-}
-
-export type QuestTaskType =
-  | 'WATCH_VIDEO'
-  | 'WATCH_VIDEO_ON_MOBILE'
-  | 'PLAY_ON_DESKTOP'
-  | 'PLAY_ON_XBOX'
-  | 'PLAY_ON_PLAYSTATION'
-  | 'STREAM_ON_DESKTOP'
-  | 'PLAY_ACTIVITY'
-  | 'ACHIEVEMENT_IN_ACTIVITY';
-
-export interface QuestTaskConfig {
-  tasks?: Partial<Record<QuestTaskType, { target: number; type?: QuestTaskType; event_name?: string }>>;
-}
-
-export interface QuestUserStatus {
-  enrolled_at?: string;
-  completed_at?: string;
-  claimed_at?: string;
-  progress?: Partial<Record<QuestTaskType, { value: number; event_name?: string; updated_at?: string; completed_at?: string | null }>>;
-}
-
-export interface QuestConfig {
-  expires_at?: string;
-  messages?: {
-    quest_name?: string;
-  };
-  application?: {
-    id: string;
-    name: string;
-  };
-  task_config?: QuestTaskConfig;
-  task_config_v2?: QuestTaskConfig;
-  rewards_config?: {
-    platforms?: string[];
-  };
-}
-
-export interface QuestRawData {
-  id: string;
-  config: QuestConfig;
-  user_status?: QuestUserStatus;
-  traffic_metadata_raw?: string;
-  traffic_metadata_sealed?: string;
-}
-
 export class Quest {
   constructor(data: QuestRawData);
   public id: string;
@@ -4135,189 +4078,6 @@ export class Quest {
   public hasClaimedRewards(): boolean;
   public isEnrolledQuest(): boolean;
   public updateUserStatus(status: QuestUserStatus): void;
-}
-
-export interface QuestData {
-  quests?: QuestRawData[];
-}
-
-export interface OrbsData {
-  balance?: number;
-}
-
-export interface ApplicationData {
-  id: string;
-  name: string;
-  icon: string;
-  description: string;
-  executables: {
-    os: string;
-    name: string;
-    is_launcher: boolean;
-  }[];
-}
-
-export interface BackupAfkData {
-  name: string;
-  timeout: number;
-}
-
-export interface BackupWidgetData {
-  enabled: boolean;
-  channel?: string | null;
-}
-
-export interface BackupCommunityData {
-  enabled: boolean;
-  systemChannelFlags: number | null;
-  systemChannelId: Snowflake | null;
-  rulesChannelId: Snowflake | null;
-  publicUpdatesChannelId: Snowflake | null;
-  safetyAlertsChannelId: Snowflake | null;
-}
-
-export interface BackupChannelPermissionData {
-  roleName: string;
-  allow: string;
-  deny: string;
-}
-
-export interface BackupBaseChannelData {
-  oldId?: string;
-  type: keyof typeof ChannelTypes;
-  name: string;
-  parent?: string | null;
-  permissions: BackupChannelPermissionData[];
-}
-
-export interface BackupMessageData {
-  oldId?: string;
-  userId?: string;
-  username: string;
-  avatar?: string;
-  content?: string;
-  embeds?: MessageEmbed[];
-  components?: MessageActionRow[];
-  files?: Record<string, unknown>;
-  pinned?: boolean;
-  sentAt: string;
-}
-
-export interface BackupThreadChannelData {
-  id?: string;
-  type: keyof typeof ChannelTypes;
-  name: string;
-  archived: boolean;
-  autoArchiveDuration: ThreadAutoArchiveDuration;
-  locked: boolean;
-  rateLimitPerUser: number;
-  messages: BackupMessageData[];
-}
-
-export interface BackupTextChannelData extends BackupBaseChannelData {
-  nsfw: boolean;
-  topic?: string;
-  rateLimitPerUser?: number;
-  isNews: boolean;
-  messages: BackupMessageData[];
-  threads: BackupThreadChannelData[];
-}
-
-export interface BackupVoiceChannelData extends BackupBaseChannelData {
-  bitrate: number;
-  userLimit: number;
-}
-
-export interface BackupCategoryData {
-  name: string;
-  permissions: BackupChannelPermissionData[];
-  children: Array<BackupTextChannelData | BackupVoiceChannelData>;
-}
-
-export interface BackupChannelsData {
-  categories: BackupCategoryData[];
-  others: Array<BackupTextChannelData | BackupVoiceChannelData>;
-}
-
-export interface BackupRoleData {
-  oldId: string;
-  name: string;
-  color: string;
-  icon?: string | null;
-  hoist: boolean;
-  permissions: string;
-  mentionable: boolean;
-  position: number;
-  isEveryone: boolean;
-}
-
-export interface BackupBanData {
-  id: Snowflake;
-  reason: string;
-}
-
-export interface BackupEmojiData {
-  name: string;
-  url?: string;
-  base64?: string;
-}
-
-export interface BackupMemberData {
-  userId: string;
-  username: string;
-  discriminator: string;
-  avatarUrl: string | null;
-  joinedTimestamp: number | null;
-  roles: string[];
-  bot: boolean;
-}
-
-export interface BackupData {
-  name: string;
-  iconURL?: string;
-  iconBase64?: string;
-  verificationLevel: VerificationLevel;
-  explicitContentFilter: ExplicitContentFilterLevel;
-  defaultMessageNotifications: DefaultMessageNotificationLevel | number;
-  afk?: BackupAfkData | null;
-  widget: BackupWidgetData;
-  community?: BackupCommunityData;
-  splashURL?: string;
-  splashBase64?: string;
-  bannerURL?: string;
-  bannerBase64?: string;
-  channels: BackupChannelsData;
-  roles: BackupRoleData[];
-  bans: BackupBanData[];
-  emojis: BackupEmojiData[];
-  members: BackupMemberData[];
-  createdTimestamp: number;
-  guildID: string;
-  id: Snowflake;
-}
-
-export interface BackupInfo {
-  id: string;
-  size: number;
-  data: BackupData;
-}
-
-export interface BackupCreateOptions {
-  backupId?: string;
-  backupID?: string;
-  maxMessagesPerChannel?: number;
-  jsonSave?: boolean;
-  jsonBeautify?: boolean;
-  doNotBackup?: string[];
-  backupMembers?: boolean;
-  saveImages?: string;
-}
-
-export interface BackupLoadOptions {
-  clearGuildBeforeRestore?: boolean;
-  maxMessagesPerChannel?: number;
-  allowedMentions?: MessageMentionOptions;
-  doNotBackup?: string[];
 }
 
 export class BackupCacheManager {
@@ -6649,6 +6409,8 @@ export interface ClientOptions {
   retryLimit?: number;
   failIfNotExists?: boolean;
   presence?: PresenceData;
+  warnDuplicateActivities?: boolean;
+  externalAssetCacheLifetime?: number;
   waitGuildTimeout?: number;
   sweepers?: SweeperOptions;
   ws?: WebSocketOptions;

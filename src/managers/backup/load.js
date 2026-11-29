@@ -2,6 +2,13 @@
 
 const Permissions = require('../../util/Permissions');
 const { loadCategory, loadChannel } = require('./util');
+const {
+  TEMP_COMMUNITY_CATEGORY_NAME,
+  isCommunityEnabled,
+  isCommunityChannelData,
+  collectCommunityChannelData,
+  getCommunityReservedNames,
+} = require('./community');
 
 /**
  * Restores the guild configuration
@@ -85,7 +92,46 @@ async function loadRoles(guild, backupData) {
  * @param {Object} options
  * @returns {Promise<void>}
  */
+async function finalizeCommunityHold(guild, backupData, communityChannelMap, tempCategory) {
+  const rulesCh = [...communityChannelMap.values()].find(e => e.meta?.rulesChannel)?.channel;
+  const updatesCh = [...communityChannelMap.values()].find(e => e.meta?.publicUpdatesChannel)?.channel;
+
+  if (rulesCh && updatesCh) {
+    await guild.setCommunity(true, updatesCh, rulesCh, 'Backup').catch(() => {});
+    backupData._communityRestoredViaHold = true;
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+
+  const safetyCh = [...communityChannelMap.values()].find(e => e.meta?.safetyAlertsChannel)?.channel;
+  if (safetyCh) await guild.setSafetyAlertsChannel(safetyCh, 'Backup').catch(() => {});
+
+  for (const { channel, meta } of communityChannelMap.values()) {
+    if (!channel) continue;
+    const parent =
+      meta.parent &&
+      guild.channels.cache.find(c => c.type === 'GUILD_CATEGORY' && c.name === meta.parent);
+    if (parent) await channel.setParent(parent, { lockPermissions: false }).catch(() => {});
+    else if (channel.parentId) await channel.setParent(null, { lockPermissions: false }).catch(() => {});
+    if (meta.position != null) await channel.setPosition(Number(meta.position)).catch(() => {});
+  }
+
+  if (tempCategory) await tempCategory.delete().catch(() => {});
+}
+
 async function loadChannels(guild, backupData, options) {
+  const reserved = getCommunityReservedNames(backupData);
+  const communityOpts = { ...options, deferCommunityLink: true };
+  const communityChannelMap = new Map();
+  let tempCategory = null;
+
+  if (isCommunityEnabled(backupData) && reserved.size) {
+    tempCategory = await guild.channels.create(TEMP_COMMUNITY_CATEGORY_NAME, { type: 'GUILD_CATEGORY' }).catch(() => null);
+    for (const channelData of collectCommunityChannelData(backupData)) {
+      const channel = await loadChannel(channelData, guild, tempCategory, communityOpts);
+      if (channel) communityChannelMap.set(channelData.name, { channel, meta: channelData });
+    }
+  }
+
   const loadChannelPromises = [];
 
   backupData.channels.categories.forEach(categoryData => {
@@ -97,7 +143,7 @@ async function loadChannels(guild, backupData, options) {
           const createdCategory = await loadCategory(categoryData, guild);
           await Promise.all(
             categoryData.children
-              .filter(channelData => channelData.name)
+              .filter(channelData => channelData.name && !reserved.has(channelData.name))
               .map(channelData => loadChannel(channelData, guild, createdCategory, options)),
           );
         } catch {
@@ -108,11 +154,16 @@ async function loadChannels(guild, backupData, options) {
   });
 
   backupData.channels.others.forEach(channelData => {
-    if (!channelData.name) return;
+    if (!channelData.name || reserved.has(channelData.name)) return;
+    if (isCommunityChannelData(channelData) && isCommunityEnabled(backupData)) return;
     loadChannelPromises.push(loadChannel(channelData, guild, null, options));
   });
 
   await Promise.all(loadChannelPromises);
+
+  if (communityChannelMap.size) {
+    await finalizeCommunityHold(guild, backupData, communityChannelMap, tempCategory);
+  }
 }
 
 /**
@@ -187,6 +238,7 @@ async function loadEmbedChannel(guild, backupData) {
  */
 async function loadCommunity(guild, backupData) {
   if (!backupData.community) return;
+  if (backupData._communityRestoredViaHold) return;
 
   const rulesChannelData =
     backupData.channels.categories.find(c => c.children.find(ch => ch.rulesChannel))?.children.find(

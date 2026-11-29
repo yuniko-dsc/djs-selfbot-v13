@@ -135,6 +135,7 @@ async function fetchTextChannelData(channel, options) {
     isNews: channel.type === 'GUILD_NEWS',
     rulesChannel: channel.guild.rulesChannelId === channel.id,
     publicUpdatesChannel: channel.guild.publicUpdatesChannelId === channel.id,
+    safetyAlertsChannel: channel.guild.safetyAlertsChannelId === channel.id,
     threads: [],
   };
 
@@ -204,7 +205,8 @@ async function loadCategory(categoryData, guild) {
  * @param {Object} options
  * @returns {Promise<import('../../structures/GuildChannel')|undefined>}
  */
-async function loadChannel(channelData, guild, category, options) {
+async function loadChannel(channelData, guild, category, options = {}) {
+  const deferCommunityLink = Boolean(options.deferCommunityLink);
   const loadMessages = async (channel, messages, previousWebhook) => {
     const webhook =
       previousWebhook ||
@@ -266,23 +268,25 @@ async function loadChannel(channelData, guild, category, options) {
 
   const channel = await guild.channels.create(channelData.name, createOptions);
 
-  if (channelData.rulesChannel) {
-    try {
-      const oldRules = guild.rulesChannel;
-      await guild.setRulesChannel(channel.id);
-      if (oldRules) await guild.client.api.channels(oldRules.id).delete();
-    } catch {
-      // Ignore community channel errors
+  if (!deferCommunityLink) {
+    if (channelData.rulesChannel) {
+      try {
+        const oldRules = guild.rulesChannel;
+        await guild.setRulesChannel(channel.id);
+        if (oldRules) await guild.client.api.channels(oldRules.id).delete();
+      } catch {
+        // Ignore community channel errors
+      }
     }
-  }
 
-  if (channelData.publicUpdatesChannel) {
-    try {
-      const oldPublic = guild.publicUpdatesChannel;
-      await guild.setPublicUpdatesChannel(channel.id);
-      if (oldPublic) await guild.client.api.channels(oldPublic.id).delete();
-    } catch {
-      // Ignore community channel errors
+    if (channelData.publicUpdatesChannel) {
+      try {
+        const oldPublic = guild.publicUpdatesChannel;
+        await guild.setPublicUpdatesChannel(channel.id);
+        if (oldPublic) await guild.client.api.channels(oldPublic.id).delete();
+      } catch {
+        // Ignore community channel errors
+      }
     }
   }
 

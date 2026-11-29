@@ -96,6 +96,8 @@ const Intents = require('./Intents');
  * (Infinity for an indefinite amount of retries)
  * @property {boolean} [failIfNotExists=true] Default value for {@link ReplyMessageOptions#failIfNotExists}
  * @property {PresenceData} [presence={ status: 'online', since: 0, activities: [], afk: false }] Presence data to use upon login
+ * @property {boolean} [warnDuplicateActivities=false] Emit a warning when multiple activities in one presence update share the same `application_id`
+ * @property {number} [externalAssetCacheLifetime=21600000] Lifetime in milliseconds for {@link RichPresence.getExternal} result cache (default 6 hours)
  * @property {number} [waitGuildTimeout=15_000] Time in milliseconds that Clients with the GUILDS intent should wait for
  * missing guilds to be received before starting the bot. If not specified, the default is 15 seconds.
  * @property {SweeperOptions} [sweepers={}] Options for cache sweeping
@@ -200,6 +202,8 @@ class Options extends null {
       restTimeOffset: 500,
       restSweepInterval: 60,
       failIfNotExists: true,
+      warnDuplicateActivities: false,
+      externalAssetCacheLifetime: 6 * 60 * 60 * 1000,
       presence: { status: 'online', since: 0, activities: [], afk: true },
       sweepers: {},
       ws: {
