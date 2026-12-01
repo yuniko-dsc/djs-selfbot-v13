@@ -2,12 +2,14 @@
 
 const Permissions = require('../../util/Permissions');
 const { loadCategory, loadChannel } = require('./util');
+const { resolveBackupPacing, runInBackupBatches, runBackupChannelRestore } = require('./pacing');
 const {
-  TEMP_COMMUNITY_CATEGORY_NAME,
+  TEMP_COMMUNITY_HOLD_CHANNEL,
   isCommunityEnabled,
   isCommunityChannelData,
   collectCommunityChannelData,
   getCommunityReservedNames,
+  applyCommunityChannelType,
 } = require('./community');
 
 /**
@@ -56,33 +58,27 @@ async function loadConfig(guild, backupData) {
  * @param {Object} backupData
  * @returns {Promise<void>}
  */
-async function loadRoles(guild, backupData) {
-  const rolePromises = [];
-
-  backupData.roles.forEach(roleData => {
+async function loadRoles(guild, backupData, options = {}) {
+  const pacing = resolveBackupPacing(guild, options);
+  const tasks = backupData.roles.map(roleData => () => {
     if (roleData.isEveryone) {
-      rolePromises.push(
-        guild.roles.cache.get(guild.id).edit({
-          name: roleData.name,
-          colors: { primaryColor: roleData.color },
-          permissions: BigInt(roleData.permissions),
-          mentionable: roleData.mentionable,
-        }),
-      );
-    } else {
-      rolePromises.push(
-        guild.roles.create({
-          name: roleData.name,
-          colors: { primaryColor: roleData.color },
-          hoist: roleData.hoist,
-          permissions: BigInt(roleData.permissions),
-          mentionable: roleData.mentionable,
-        }),
-      );
+      return guild.roles.cache.get(guild.id).edit({
+        name: roleData.name,
+        colors: { primaryColor: roleData.color },
+        permissions: BigInt(roleData.permissions),
+        mentionable: roleData.mentionable,
+      });
     }
+    return guild.roles.create({
+      name: roleData.name,
+      colors: { primaryColor: roleData.color },
+      hoist: roleData.hoist,
+      permissions: BigInt(roleData.permissions),
+      mentionable: roleData.mentionable,
+    });
   });
 
-  await Promise.all(rolePromises);
+  await runInBackupBatches(tasks, pacing);
 }
 
 /**
@@ -92,7 +88,7 @@ async function loadRoles(guild, backupData) {
  * @param {Object} options
  * @returns {Promise<void>}
  */
-async function finalizeCommunityHold(guild, backupData, communityChannelMap, tempCategory) {
+async function finalizeCommunityHold(guild, backupData, communityChannelMap, terminalHold) {
   const rulesCh = [...communityChannelMap.values()].find(e => e.meta?.rulesChannel)?.channel;
   const updatesCh = [...communityChannelMap.values()].find(e => e.meta?.publicUpdatesChannel)?.channel;
 
@@ -115,54 +111,86 @@ async function finalizeCommunityHold(guild, backupData, communityChannelMap, tem
     if (meta.position != null) await channel.setPosition(Number(meta.position)).catch(() => {});
   }
 
-  if (tempCategory) await tempCategory.delete().catch(() => {});
+  if (terminalHold) await terminalHold.delete().catch(() => {});
 }
 
 async function loadChannels(guild, backupData, options) {
+  const pacing = resolveBackupPacing(guild, {
+    ...options,
+    channels: options.restoreChannels ?? options.channels ?? 2,
+    interval: options.restoreInterval ?? options.channelBatchDelay ?? options.interval ?? 2_000,
+    channelBatchDelay: options.restoreInterval ?? options.channelBatchDelay ?? options.interval ?? 2_000,
+  });
+
   const reserved = getCommunityReservedNames(backupData);
   const communityOpts = { ...options, deferCommunityLink: true };
   const communityChannelMap = new Map();
-  let tempCategory = null;
+  let terminalHold = null;
 
-  if (isCommunityEnabled(backupData) && reserved.size) {
-    tempCategory = await guild.channels.create(TEMP_COMMUNITY_CATEGORY_NAME, { type: 'GUILD_CATEGORY' }).catch(() => null);
+  /** @type {Array<{ type: 'category' | 'channel', run: () => Promise<unknown> }>} */
+  const items = [];
+
+  const useCommunityHold = isCommunityEnabled(backupData) && reserved.size > 0;
+  if (useCommunityHold) {
+    items.push({
+      type: 'channel',
+      run: async () => {
+        terminalHold = await guild.channels
+          .create(TEMP_COMMUNITY_HOLD_CHANNEL, { type: 'GUILD_TEXT' })
+          .catch(() => null);
+      },
+    });
     for (const channelData of collectCommunityChannelData(backupData)) {
-      const channel = await loadChannel(channelData, guild, tempCategory, communityOpts);
-      if (channel) communityChannelMap.set(channelData.name, { channel, meta: channelData });
+      items.push({
+        type: 'channel',
+        run: async () => {
+          const channel = await loadChannel(channelData, guild, null, communityOpts);
+          if (channel) {
+            communityChannelMap.set(channelData.name, { channel, meta: channelData });
+            await applyCommunityChannelType(guild, channel, channelData);
+          }
+        },
+      });
     }
   }
 
-  const loadChannelPromises = [];
+  for (const categoryData of backupData.channels.categories) {
+    if (!categoryData.name) continue;
+    let category = null;
+    items.push({
+      type: 'category',
+      run: async () => {
+        category = await loadCategory(categoryData, guild).catch(() => null);
+      },
+    });
+    for (const channelData of categoryData.children) {
+      if (!channelData.name || reserved.has(channelData.name)) continue;
+      items.push({
+        type: 'channel',
+        run: async () => {
+          if (!category) category = await loadCategory(categoryData, guild).catch(() => null);
+          if (!category) return null;
+          return loadChannel(channelData, guild, category, options);
+        },
+      });
+    }
+  }
 
-  backupData.channels.categories.forEach(categoryData => {
-    if (!categoryData.name) return;
+  for (const channelData of backupData.channels.others) {
+    if (!channelData.name || reserved.has(channelData.name)) continue;
+    if (isCommunityChannelData(channelData) && isCommunityEnabled(backupData)) continue;
+    items.push({
+      type: 'channel',
+      run: () => loadChannel(channelData, guild, null, options),
+    });
+  }
 
-    loadChannelPromises.push(
-      (async () => {
-        try {
-          const createdCategory = await loadCategory(categoryData, guild);
-          await Promise.all(
-            categoryData.children
-              .filter(channelData => channelData.name && !reserved.has(channelData.name))
-              .map(channelData => loadChannel(channelData, guild, createdCategory, options)),
-          );
-        } catch {
-          // Continue restoring other categories
-        }
-      })(),
-    );
-  });
-
-  backupData.channels.others.forEach(channelData => {
-    if (!channelData.name || reserved.has(channelData.name)) return;
-    if (isCommunityChannelData(channelData) && isCommunityEnabled(backupData)) return;
-    loadChannelPromises.push(loadChannel(channelData, guild, null, options));
-  });
-
-  await Promise.all(loadChannelPromises);
+  await runBackupChannelRestore(items, pacing);
 
   if (communityChannelMap.size) {
-    await finalizeCommunityHold(guild, backupData, communityChannelMap, tempCategory);
+    await finalizeCommunityHold(guild, backupData, communityChannelMap, terminalHold);
+  } else if (terminalHold) {
+    await terminalHold.delete().catch(() => {});
   }
 }
 
@@ -189,14 +217,16 @@ async function loadAFK(guild, backupData) {
  * @param {Object} backupData
  * @returns {Promise<void>}
  */
-async function loadEmojis(guild, backupData) {
-  await Promise.all(
-    backupData.emojis.map(emoji => {
+async function loadEmojis(guild, backupData, options = {}) {
+  const pacing = resolveBackupPacing(guild, options);
+  const tasks = backupData.emojis.map(
+    emoji => () => {
       if (emoji.url) return guild.emojis.create(emoji.url, emoji.name);
       if (emoji.base64) return guild.emojis.create(Buffer.from(emoji.base64, 'base64'), emoji.name);
       return Promise.resolve();
-    }),
+    },
   );
+  await runInBackupBatches(tasks, pacing);
 }
 
 /**
@@ -205,14 +235,15 @@ async function loadEmojis(guild, backupData) {
  * @param {Object} backupData
  * @returns {Promise<void>}
  */
-async function loadBans(guild, backupData) {
-  await Promise.all(
-    backupData.bans.map(ban =>
+async function loadBans(guild, backupData, options = {}) {
+  const pacing = resolveBackupPacing(guild, options);
+  const tasks = backupData.bans.map(
+    ban => () =>
       guild.members.ban(ban.id, {
         reason: ban.reason,
       }),
-    ),
   );
+  await runInBackupBatches(tasks, pacing);
 }
 
 /**
@@ -222,12 +253,23 @@ async function loadBans(guild, backupData) {
  * @returns {Promise<void>}
  */
 async function loadEmbedChannel(guild, backupData) {
-  if (!backupData.widget.channel) return;
+  if (!backupData.widget) return;
 
-  await guild.setWidgetSettings({
-    enabled: backupData.widget.enabled,
-    channel: guild.channels.cache.find(ch => ch.name === backupData.widget.channel),
-  });
+  const channel = backupData.widget.channel
+    ? guild.channels.cache.find(ch => ch.name === backupData.widget.channel) ?? null
+    : null;
+  const enabled = Boolean(backupData.widget.enabled);
+
+  // Nothing to change: avoid the heavily sublimited PATCH /guilds/:id/widget.
+  if (guild.widgetEnabled === enabled && (guild.widgetChannelId ?? null) === (channel?.id ?? null)) return;
+
+  // The widget route can return a very long retry_after (and rejects as RateLimitError in Burst):
+  // never let it fail the whole restore.
+  try {
+    await guild.setWidgetSettings({ enabled, channel });
+  } catch {
+    // Widget settings are best-effort.
+  }
 }
 
 /**

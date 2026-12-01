@@ -6,6 +6,7 @@ const {
   fetchVoiceChannelData,
   fetchBuffer,
 } = require('./util');
+const { resolveBackupPacing, runInBackupBatches } = require('./pacing');
 
 /**
  * Returns banned members of the guild
@@ -83,21 +84,21 @@ async function getRoles(guild) {
  * @returns {Promise<Object[]>}
  */
 async function getEmojis(guild, options) {
-  const emojis = [];
-
-  for (const emoji of guild.emojis.cache.values()) {
+  const pacing = resolveBackupPacing(guild, options);
+  const entries = [...guild.emojis.cache.values()];
+  const emojis = entries.map(() => null);
+  const tasks = entries.map((emoji, index) => async () => {
     const emojiData = { name: emoji.name };
-
     if (options.saveImages === 'base64') {
       emojiData.base64 = (await fetchBuffer(emoji.url)).toString('base64');
     } else {
       emojiData.url = emoji.url;
     }
+    emojis[index] = emojiData;
+  });
 
-    emojis.push(emojiData);
-  }
-
-  return emojis;
+  await runInBackupBatches(tasks, pacing);
+  return emojis.filter(Boolean);
 }
 
 /**
@@ -121,40 +122,68 @@ async function fetchAnyChannelData(channel, options) {
  * @returns {Promise<Object>}
  */
 async function getChannels(guild, options) {
+  const pacing = resolveBackupPacing(guild, options);
+
+  // The client cache may hold only part of the channels (e.g. just categories) depending on
+  // gateway/cache settings. Fetch the full list so no channel is silently dropped from the backup.
+  await guild.channels.fetch().catch(() => null);
   const allChannels = guild.channels.cache;
 
   const categories = allChannels
     .filter(ch => ch.type === 'GUILD_CATEGORY')
     .sort((a, b) => a.position - b.position);
 
-  const categoryDataPromises = categories.map(async category => {
+  const categoriesResult = categories.map(category => ({
+    name: category.name,
+    permissions: fetchChannelPermissions(category),
+    children: allChannels
+      .filter(c => c.parentId === category.id)
+      .sort((a, b) => a.position - b.position)
+      .map(() => null),
+  }));
+
+  const othersChannels = allChannels
+    .filter(
+      ch =>
+        ch.parentId == null &&
+        ch.type !== 'GUILD_CATEGORY' &&
+        !ch.isThread?.() &&
+        ch.type !== 'GUILD_STORE',
+    )
+    .sort((a, b) => a.position - b.position);
+
+  const othersResult = othersChannels.map(() => null);
+
+  /** @type {Array<() => Promise<void>>} */
+  const tasks = [];
+
+  categories.forEach((category, categoryIndex) => {
     const children = allChannels
       .filter(c => c.parentId === category.id)
       .sort((a, b) => a.position - b.position);
 
-    const childrenData = await Promise.all(children.map(child => fetchAnyChannelData(child, options)));
-
-    return {
-      name: category.name,
-      permissions: fetchChannelPermissions(category),
-      children: childrenData,
-    };
+    children.forEach((child, childIndex) => {
+      tasks.push(async () => {
+        categoriesResult[categoryIndex].children[childIndex] = await fetchAnyChannelData(child, options);
+      });
+    });
   });
 
-  const others = allChannels
-    .filter(
-      ch => !ch.parent && ch.type !== 'GUILD_CATEGORY' && !ch.isThread?.() && ch.type !== 'GUILD_STORE',
-    )
-    .sort((a, b) => a.position - b.position);
+  othersChannels.forEach((channel, index) => {
+    tasks.push(async () => {
+      othersResult[index] = await fetchAnyChannelData(channel, options);
+    });
+  });
 
-  const [categoriesResult, othersResult] = await Promise.all([
-    Promise.all(categoryDataPromises),
-    Promise.all(others.map(ch => fetchAnyChannelData(ch, options))),
-  ]);
+  await runInBackupBatches(tasks, pacing);
+
+  for (const category of categoriesResult) {
+    category.children = category.children.filter(Boolean);
+  }
 
   return {
     categories: categoriesResult,
-    others: othersResult,
+    others: othersResult.filter(Boolean),
   };
 }
 

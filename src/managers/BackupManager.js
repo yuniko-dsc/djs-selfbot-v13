@@ -120,6 +120,21 @@ class BackupCacheManager {
   list() {
     return [...this._storage.keys()];
   }
+
+  /**
+   * Store backup data in the in-memory cache (e.g. after reading from disk).
+   * @param {string} backupId Backup ID (filename without `.json`)
+   * @param {Object} data Parsed backup JSON
+   * @returns {string} The backup id stored
+   */
+  set(backupId, data) {
+    if (!data || typeof data !== 'object') throw new TypeError('Invalid backup data');
+    const id = String(backupId ?? data.id ?? '').trim();
+    if (!id) throw new Error('Backup id is required');
+    const normalized = { ...data, id };
+    this._storage.set(id, normalized);
+    return id;
+  }
 }
 
 /**

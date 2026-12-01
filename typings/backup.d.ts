@@ -1,9 +1,5 @@
 import type { Snowflake } from 'discord-api-types/v10';
-import type {
-  DefaultMessageNotificationLevel,
-  ExplicitContentFilterLevel,
-  VerificationLevel,
-} from 'discord-api-types/v10';
+import type { DefaultMessageNotificationLevel, ExplicitContentFilterLevel, VerificationLevel } from './index';
 /** Aligné sur `ChannelTypes` (clé API Discord). */
 export type BackupChannelTypeName =
   | 'GUILD_TEXT'
@@ -150,8 +146,8 @@ export interface BackupData {
   id: Snowflake | string;
   guildID: Snowflake;
   createdTimestamp: number;
-  verificationLevel?: VerificationLevel | keyof typeof VerificationLevel | number | string;
-  explicitContentFilter?: ExplicitContentFilterLevel | keyof typeof ExplicitContentFilterLevel | number | string;
+  verificationLevel?: VerificationLevel | number | string;
+  explicitContentFilter?: ExplicitContentFilterLevel | number | string;
   defaultMessageNotifications?: DefaultMessageNotificationLevel | number | string;
   afk?: BackupAfkData | null;
   widget?: BackupWidgetData;
@@ -178,6 +174,10 @@ export interface BackupInfo {
 }
 
 export interface BackupCreateOptions {
+  /** Overrides `client.options.backups.channels` when fetching channels/emojis. */
+  channels?: number;
+  /** Overrides `client.options.backups.interval` when fetching channels/emojis (ms between batches). */
+  interval?: number;
   backupId?: string;
   backupID?: string;
   maxMessagesPerChannel?: number;
@@ -193,4 +193,12 @@ export interface BackupLoadOptions {
   maxMessagesPerChannel?: number;
   allowedMentions?: unknown;
   doNotBackup?: string[];
+  /** Overrides `client.options.backups.channels` for this load only. */
+  channels?: number;
+  /** Overrides `client.options.backups.interval` for this load only (ms between channel batches). */
+  interval?: number;
+  /** @deprecated Use `channels` */
+  channelBatchSize?: number;
+  /** @deprecated Use `interval` */
+  channelBatchDelay?: number;
 }

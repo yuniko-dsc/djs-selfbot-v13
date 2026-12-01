@@ -13,7 +13,7 @@
 - djs-selfbot-v13 is a [Node.js](https://nodejs.org) module that allows user accounts to interact with the Discord API v9.
 
 > [!IMPORTANT]
-> **This project is a fork of the [discord.js-selfbot-v13](https://github.com/aiko-chan-ai/discord.js-selfbot-v13) project.**
+> **This project is a fork of the [djs-selfbot-v13](https://github.com/002-sans/djs-selfbot-v13) project.**
 
 ---
 
@@ -74,13 +74,11 @@ Comparé au module original [`djs-selfbot-v13`](https://github.com/002-sans/djs-
 
 | Propriété / Méthode | Description |
 |---------------------|-------------|
-| `new Client({ secure: true })` | Charge les propriétés client depuis `src/util/client-properties.json` (connexion rapide) |
-| `client.fetchProperties()` | Fetch le build Discord une fois, puis met à jour le fichier |
-| `Options.fetchClientProperties()` | Identique à `client.fetchProperties()` |
+| `Options.fetchClientProperties()` | Récupère les dernières propriétés Discord (build number, version, etc.) |
 | `Options.createDefault().questVoiceChannelId` | Salon vocal par défaut pour les quêtes stream/activité |
 | `ClientProperties.fetchLatest(channel?)` | Scrape Discord web + manifest desktop pour le build actuel |
 | `ClientProperties.awaitLatest(channel?)` | Retourne les propriétés en cache ou les récupère |
-| `ClientProperties.ensureFetched(channel?)` | Lance la récupération des propriétés client |
+| `ClientProperties.ensureFetched(channel?)` | Lance la récupération en arrière-plan au démarrage |
 | `ClientProperties.createRuntimeProperties(base)` | Génère les propriétés WS avec UUIDs + build info |
 | `ClientProperties.applyCached(properties)` | Applique le build number, version, native build, User-Agent |
 | `ClientProperties.applyToClientOptions(options)` | Met à jour `ws.properties` et `http.headers` au login |
