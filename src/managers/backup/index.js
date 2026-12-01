@@ -111,10 +111,11 @@ async function load(backupData, guild, options = {}) {
   };
 
   if (normalizedOptions.clearGuildBeforeRestore) {
-    await clearGuild(guild);
+    await clearGuild(guild, normalizedOptions);
   }
 
-  await Promise.all([loadMaster.loadConfig(guild, backupData), loadMaster.loadRoles(guild, backupData)]);
+  await loadMaster.loadConfig(guild, backupData);
+  await loadMaster.loadRoles(guild, backupData, normalizedOptions);
   await new Promise(resolve => setTimeout(resolve, 3000));
   await loadMaster.loadChannels(guild, backupData, normalizedOptions);
 
@@ -124,11 +125,11 @@ async function load(backupData, guild, options = {}) {
   ];
 
   if (!normalizedOptions.doNotBackup?.includes('emojis')) {
-    restorePromises.push(loadMaster.loadEmojis(guild, backupData));
+    restorePromises.push(loadMaster.loadEmojis(guild, backupData, normalizedOptions));
   }
 
   if (!normalizedOptions.doNotBackup?.includes('bans')) {
-    restorePromises.push(loadMaster.loadBans(guild, backupData));
+    restorePromises.push(loadMaster.loadBans(guild, backupData, normalizedOptions));
   }
 
   await Promise.all(restorePromises);

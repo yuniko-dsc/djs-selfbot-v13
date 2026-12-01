@@ -195,6 +195,34 @@ import {
   APIMediaGalleryItem,
 } from './rawDataTypes';
 import { Socket } from 'node:dgram';
+import type { BackupCreateOptions, BackupData, BackupInfo, BackupLoadOptions } from './backup';
+import type {
+  ApplicationData,
+  OrbsData,
+  QuestAutoCompleteOptions,
+  QuestConfig,
+  QuestData,
+  QuestEnrollOptions,
+  QuestHeartbeatOptions,
+  QuestRawData,
+  QuestUserStatus,
+  QuestVideoProgressOptions,
+} from './quest';
+
+export type APIRequestMethod = 'Sequential' | 'Burst' | 'sequential' | 'burst';
+
+export interface ClientBackupOptions {
+  /** Ms between each batch in backup create/load, in both Sequential and Burst (default 2000). Categories are not batched. */
+  interval?: number;
+  /** Channels per batch (default 2). */
+  channels?: number;
+  /** When `maxMessagesPerChannel <= 0`, batch size override (default min 8). */
+  createChannels?: number;
+  /** When `maxMessagesPerChannel <= 0`, pause between batches (default 0). */
+  createInterval?: number;
+  /** Salons deleted per batch in `clearGuild` (default max(channels×4, 16)); never waits between batches. */
+  clearChannels?: number;
+}
 
 export type * from './backup';
 export type * from './quest';
@@ -233,7 +261,18 @@ export class RichPresence extends Activity {
   public static resolveImage(client: Client, applicationId: Snowflake, urlOrAsset?: string | null): Promise<string | null>;
 }
 
+export interface RemoteAuthEvents {
+  READY: 'ready';
+  ERROR: 'error';
+  CANCEL: 'cancel';
+  WAIT_SCAN: 'pending';
+  FINISH: 'finish';
+  CLOSED: 'closed';
+  DEBUG: 'debug';
+}
+
 export class DiscordAuthWebsocket extends EventEmitter {
+  public static AuthEvent: RemoteAuthEvents;
   constructor();
   public token: string;
   public readonly user: {
@@ -1081,7 +1120,7 @@ export class ClientUser extends User {
   public stopRinging(channel: ChannelResolvable): Promise<void>;
   public fetchBurstCredit(): Promise<number>;
   public setPronouns(pronouns?: string | null): Promise<this>;
-  public setClan(guild?: GuildIDResolve): Promise<this>;
+  public setClan(guild?: GuildResolvable): Promise<this>;
   public deleteClan(): Promise<this>;
   public setGlobalName(globalName?: string | null): Promise<this>;
   public addWidget(type: WidgetType, gameId: string, comment?: string | null, tags?: string[]): Promise<any>;
@@ -1098,10 +1137,20 @@ export class Options extends null {
   public static defaultMakeCacheSettings: CacheWithLimitsOptions;
   public static defaultSweeperSettings: SweeperOptions;
   public static createDefault(): ClientOptions;
-  public static fetchClientProperties(): Promise<Record<string, unknown> | null>;
+  public static fetchClientProperties(releaseChannel?: string): Promise<Record<string, unknown> | null>;
   public static cacheWithLimits(settings?: CacheWithLimitsOptions): CacheFactory;
   public static cacheEverything(): CacheFactory;
 }
+
+export interface ClientPropertiesModule {
+  FALLBACK_WS_PROPERTIES: Record<string, unknown>;
+  applyToClientOptions(options: ClientOptions): void;
+  awaitLatest(releaseChannel?: string): Promise<Record<string, unknown> | null>;
+  ensureFetched(releaseChannel?: string): Promise<void>;
+  createRuntimeProperties(overrides?: Record<string, unknown>): Record<string, unknown>;
+}
+
+export const ClientProperties: ClientPropertiesModule;
 
 export class ClientVoiceManager {
   private constructor(client: Client);
@@ -4088,6 +4137,7 @@ export class BackupCacheManager {
   public load(guildId: Snowflake, backupId: string, options?: BackupLoadOptions): Promise<BackupData>;
   public get(backupId: string): BackupInfo | undefined;
   public list(): string[];
+  public set(backupId: string, data: BackupData): string;
 }
 
 export class BackupManager extends BaseManager {
@@ -4154,7 +4204,7 @@ export class User extends PartialTextBasedChannel(Base) {
   public readonly nitro: boolean;
   public primaryGuild: UserPrimaryGuild | null;
   /** @deprecated Use {@link User.primaryGuild} instead */
-  public clan: PrimaryGuild | null;
+  public clan: UserPrimaryGuild | null;
   public avatarURL(options?: ImageURLOptions): string | null;
   public avatarDecorationURL(): string | null;
   public bannerURL(options?: ImageURLOptions): string | null;
@@ -6409,15 +6459,31 @@ export interface ClientOptions {
   retryLimit?: number;
   failIfNotExists?: boolean;
   presence?: PresenceData;
+  /**
+   * `Sequential` (default) waits for rate limits (`retry_after`).
+   * `Burst` never waits for rate limits: a 429 rejects with a RateLimitError and the caller continues.
+   * Backup pacing (`backups.interval`) applies in both modes.
+   */
+  apiRequestMethod?: APIRequestMethod;
+  backups?: ClientBackupOptions;
   warnDuplicateActivities?: boolean;
   externalAssetCacheLifetime?: number;
   waitGuildTimeout?: number;
   sweepers?: SweeperOptions;
+  /**
+   * URL de proxy pour TOUTES les connexions du client (gateway WebSocket + REST).
+   * Schémas : `http(s)://[user:pass@]host:port` ou `socks(4|5)://[user:pass@]host:port`.
+   * Prioritaire sur `ws.agent` / `http.agent`.
+   */
+  proxy?: string;
   ws?: WebSocketOptions;
   http?: HTTPOptions;
   rejectOnRateLimit?: string[] | ((data: RateLimitData) => boolean | Promise<boolean>);
   TOTPKey?: string;
   questVoiceChannelId?: Snowflake | null;
+  /**
+   * Fetch latest Discord desktop properties on `login()` (network). Default `false`; use `Options.fetchClientProperties()` otherwise.
+   */
   getLastProperties?: boolean;
   debugMessageEdit?: boolean;
   device?: 'desktop' | 'android' | 'iphone' | 'mobile' | 'web' | 'ps5' | 'xbox' | 'vr';

@@ -970,6 +970,26 @@ class Client extends BaseClient {
     if (typeof options.failIfNotExists !== 'boolean') {
       throw new TypeError('CLIENT_INVALID_OPTION', 'failIfNotExists', 'a boolean');
     }
+    if (!['sequential', 'burst'].includes(String(options.apiRequestMethod).toLowerCase())) {
+      throw new TypeError('CLIENT_INVALID_OPTION', 'apiRequestMethod', "'Sequential' or 'Burst'");
+    }
+    if (options.backups !== undefined) {
+      if (typeof options.backups !== 'object' || options.backups === null) {
+        throw new TypeError('CLIENT_INVALID_OPTION', 'backups', 'an object');
+      }
+      if (
+        options.backups.interval !== undefined &&
+        (typeof options.backups.interval !== 'number' || isNaN(options.backups.interval))
+      ) {
+        throw new TypeError('CLIENT_INVALID_OPTION', 'backups.interval', 'a number');
+      }
+      if (
+        options.backups.channels !== undefined &&
+        (typeof options.backups.channels !== 'number' || isNaN(options.backups.channels))
+      ) {
+        throw new TypeError('CLIENT_INVALID_OPTION', 'backups.channels', 'a number');
+      }
+    }
     if (
       typeof options.rejectOnRateLimit !== 'undefined' &&
       !(typeof options.rejectOnRateLimit === 'function' || Array.isArray(options.rejectOnRateLimit))

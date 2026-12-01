@@ -65,8 +65,11 @@ async function fetchVoiceChannelData(channel) {
  * @returns {Promise<Object[]>}
  */
 async function fetchChannelMessages(channel, options) {
+  const maxRaw = Number(options.maxMessagesPerChannel);
+  const maxMessages = Number.isNaN(maxRaw) ? 10 : maxRaw;
+  if (maxMessages <= 0) return [];
+
   const messages = [];
-  const maxMessages = Number.isNaN(options.maxMessagesPerChannel) ? 10 : options.maxMessagesPerChannel;
   const fetchOptions = { limit: 100 };
   let lastMessageId;
   const imageRegex = /\.(png|jpg|jpeg|jpe|jif|jfif|jfi)$/i;
@@ -341,27 +344,33 @@ async function loadChannel(channelData, guild, category, options = {}) {
  * @param {import('../../structures/Guild').Guild} guild
  * @returns {Promise<void>}
  */
-async function clearGuild(guild) {
-  guild.roles.cache
+async function clearGuild(guild, options = {}) {
+  const { resolveBackupPacing, runInBackupBatches } = require('./pacing');
+  const pacing = resolveBackupPacing(guild, options);
+  const clientBackups = guild.client?.options?.backups ?? {};
+
+  // Ensure the cache holds every channel before deleting (partial cache would leave channels behind).
+  await guild.channels.fetch().catch(() => null);
+  /** Suppression de salons : lots plus larges, jamais de pause (Burst gère les 429). */
+  const channelClearPacing = {
+    batchSize:
+      clientBackups.clearChannels != null
+        ? Math.max(1, Number(clientBackups.clearChannels))
+        : Math.max(16, Math.max(1, Number(clientBackups.channels ?? 2)) * 4),
+    batchDelay: 0,
+  };
+
+  const roleTasks = guild.roles.cache
     .filter(role => !role.managed && role.editable && role.id !== guild.id)
-    .forEach(role => {
-      role.delete().catch(() => {});
-    });
+    .map(role => () => role.delete().catch(() => {}));
 
-  guild.channels.cache.forEach(channel => {
-    channel.delete().catch(() => {});
-  });
+  const channelTasks = [...guild.channels.cache.values()].map(channel => () => channel.delete().catch(() => {}));
 
-  guild.emojis.cache.forEach(emoji => {
-    emoji.delete().catch(() => {});
-  });
+  const emojiTasks = [...guild.emojis.cache.values()].map(emoji => () => emoji.delete().catch(() => {}));
 
-  const webhooks = await guild.fetchWebhooks().catch(() => null);
-  if (webhooks) {
-    webhooks.forEach(webhook => {
-      webhook.delete().catch(() => {});
-    });
-  }
+  await runInBackupBatches(roleTasks, pacing);
+  await runInBackupBatches(channelTasks, channelClearPacing);
+  await runInBackupBatches(emojiTasks, pacing);
 
   const bans = await guild.bans.fetch({ limit: 99 });
   bans.forEach(ban => {
@@ -374,10 +383,10 @@ async function clearGuild(guild) {
   guild.setBanner(null).catch(() => {});
   guild.setSplash(null).catch(() => {});
   guild.setDefaultMessageNotifications('ONLY_MENTIONS');
-  guild.setWidgetSettings({
-    enabled: false,
-    channel: null,
-  });
+  // PATCH /guilds/:id/widget is heavily sublimited by Discord: only touch it if the widget is enabled.
+  if (guild.widgetEnabled) {
+    guild.setWidgetSettings({ enabled: false, channel: null }).catch(() => {});
+  }
 
   if (!guild.features.includes('COMMUNITY')) {
     guild.setExplicitContentFilter('DISABLED');

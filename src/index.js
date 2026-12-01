@@ -28,6 +28,7 @@ exports.Intents = require('./util/Intents');
 exports.LimitedCollection = require('./util/LimitedCollection');
 exports.MessageFlags = require('./util/MessageFlags');
 exports.Options = require('./util/Options');
+exports.ClientProperties = require('./util/ClientProperties');
 exports.Permissions = require('./util/Permissions');
 exports.RateLimitError = require('./rest/RateLimitError');
 exports.RoleFlags = require('./util/RoleFlags');

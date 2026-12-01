@@ -379,4 +379,6 @@ class DiscordAuthWebsocket extends EventEmitter {
   }
 }
 
+DiscordAuthWebsocket.AuthEvent = Event;
+
 module.exports = DiscordAuthWebsocket;

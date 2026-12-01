@@ -23,6 +23,16 @@ const Intents = require('./Intents');
  */
 
 /**
+ * Backup pacing, applied in both `Sequential` and `Burst` (categories are created one at a time).
+ * @typedef {Object} ClientBackupOptions
+ * @property {number} [interval=2000] Milliseconds to wait between each batch of channel creations
+ * @property {number} [channels=2] Number of channels created per batch (categories are excluded)
+ * @property {number} [createChannels=8] Batch size when `maxMessagesPerChannel <= 0` (structure-only create)
+ * @property {number} [createInterval=0] Pause between batches for structure-only create
+ * @property {number} [clearChannels] Channel deletes per batch in clearGuild (no pause between batches)
+ */
+
+/**
  * @typedef {Function} CacheFactory
  * @param {Function} manager The manager class the cache is being requested from.
  * @param {Function} holds The class that the cache will hold.
@@ -96,11 +106,19 @@ const Intents = require('./Intents');
  * (Infinity for an indefinite amount of retries)
  * @property {boolean} [failIfNotExists=true] Default value for {@link ReplyMessageOptions#failIfNotExists}
  * @property {PresenceData} [presence={ status: 'online', since: 0, activities: [], afk: false }] Presence data to use upon login
+ * @property {ClientBackupOptions} [backups] Pacing for backup create/load (any `apiRequestMethod`)
+ * @property {string} [apiRequestMethod='Sequential'] How REST requests are dispatched:
+ * * `Sequential` - one request at a time per route, waits for rate limits (`retry_after`)
+ * * `Burst` - never waits for rate limits: requests go out even when the route is limited, and a 429 rejects
+ * with a {@link RateLimitError} instead of sleeping. Backup pacing (`backups.interval`) is still respected.
+ * <warn>`Burst` counts every 429 towards Discord's invalid request limit (10 000 per 10 minutes per IP)</warn>
  * @property {boolean} [warnDuplicateActivities=false] Emit a warning when multiple activities in one presence update share the same `application_id`
  * @property {number} [externalAssetCacheLifetime=21600000] Lifetime in milliseconds for {@link RichPresence.getExternal} result cache (default 6 hours)
  * @property {number} [waitGuildTimeout=15_000] Time in milliseconds that Clients with the GUILDS intent should wait for
  * missing guilds to be received before starting the bot. If not specified, the default is 15 seconds.
  * @property {SweeperOptions} [sweepers={}] Options for cache sweeping
+ * @property {boolean} [getLastProperties=false] If true, `login()` fetches latest client properties via the network
+ * before connecting. Otherwise only {@link Options.fetchClientProperties} (manual call) fills the cache; defaults apply.
  * @property {WebsocketOptions} [ws] Options for the WebSocket
  * @property {HTTPOptions} [http] HTTP options
  */
@@ -160,11 +178,16 @@ const Intents = require('./Intents');
  */
 class Options extends null {
   /**
-   * Fetches the latest Discord client properties and updates cached defaults.
+   * Fetches the latest Discord client properties (build, version, manifest) and updates the in-memory cache.
+   * Does not run on login unless you also set {@link ClientOptions#getLastProperties} or call this yourself.
+   * @param {string} [releaseChannel='stable'] `stable`, `ptb`, `canary`, etc.
    * @returns {Promise<?Object>}
+   * @example
+   * const props = await Options.fetchClientProperties('stable');
+   * const client = new Client({ ws: { properties: { release_channel: 'stable', ...props } } });
    */
-  static fetchClientProperties() {
-    return ClientProperties.awaitLatest();
+  static fetchClientProperties(releaseChannel = 'stable') {
+    return ClientProperties.awaitLatest(releaseChannel);
   }
 
   /**
@@ -202,6 +225,11 @@ class Options extends null {
       restTimeOffset: 500,
       restSweepInterval: 60,
       failIfNotExists: true,
+      backups: {
+        interval: 2_000,
+        channels: 2,
+      },
+      apiRequestMethod: 'Sequential',
       warnDuplicateActivities: false,
       externalAssetCacheLifetime: 6 * 60 * 60 * 1000,
       presence: { status: 'online', since: 0, activities: [], afk: true },
@@ -233,6 +261,7 @@ class Options extends null {
         version: 9,
         agent: {},
       },
+      proxy: null,
       http: {
         agent: {},
         headers: {
