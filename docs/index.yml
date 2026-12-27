@@ -9,3 +9,6 @@
     - name: Voice
       id: voice
       path: ../voice.md
+    - name: Features
+      id: features
+      path: ../features.md

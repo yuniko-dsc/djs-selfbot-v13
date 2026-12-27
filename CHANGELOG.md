@@ -13,6 +13,7 @@
 
 ### Docs
 
+- **README** — réécrit en anglais, avec des illustrations SVG animées (`docs/assets`). Les tableaux détaillés sont dans `docs/features.md`.
 - **npm run docs / docs:test** — `scripts/generate-docs.js` et `scripts/jsdoc-plugin.js`, qui manquaient au dépôt. Compatibles avec les versions récentes de Node.js et les types TypeScript dans la JSDoc.
 - **Guide** — `docs/voice.md` : `client.voice.joinVoice()`.
 - **Exemple** — `examples/ClientOptions.js` : options `device`, `secure` et `restart` expliquées.
